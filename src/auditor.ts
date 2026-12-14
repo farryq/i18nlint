@@ -53,7 +53,15 @@ export function auditLocales(locales: Record<string, Record<string, unknown>>, b
       } else {
         const expectedVars = extractPlaceholders(baseVal);
         const actualVars = extractPlaceholders(flat[k]);
-        if (expectedVars.join(",") !== actualVars.join(",")) {
+                const baseTags = (baseVal.match(/<[a-zA-Z0-9]+\b[^>]*>/g) ?? []).length;
+        const targetTags = (flat[k].match(/<[a-zA-Z0-9]+\b[^>]*>/g) ?? []).length;
+        if (baseTags !== targetTags) {
+          findings.push({ file: name, line: 1, rule: "I18N006-HTML-TAG-MISMATCH", severity: "medium", message: `Key "${k}" has ${targetTags} HTML tag(s) vs ${baseTags} in ${baseKey}.`, fix: `Preserve inline HTML markup in "${k}".` });
+        }
+        if (baseVal.length >= 10 && flat[k].length > baseVal.length * 3) {
+          findings.push({ file: name, line: 1, rule: "I18N007-EXCESSIVE-LENGTH-EXPANSION", severity: "low", message: `Key "${k}" is >3x longer than ${baseKey} (${flat[k].length} vs ${baseVal.length} chars), risking UI overflow.`, fix: "Shorten translation or verify responsive container wrapping." });
+        }
+if (expectedVars.join(",") !== actualVars.join(",")) {
           findings.push({ file: name, line: 1, rule: "I18N004-PLACEHOLDER-MISMATCH", severity: "high", message: `Key "${k}" interpolation vars [${actualVars.join(", ")}] do not match ${baseKey} [${expectedVars.join(", ")}].`, fix: `Align interpolation placeholders in "${k}" with ${baseKey}.` });
         }
       }
