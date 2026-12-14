@@ -1,0 +1,19 @@
+{
+  "name": "@farryq/i18nlint",
+  "version": "0.1.0",
+  "description": "Zero-dependency local i18n locale JSON (en.json / zh.json / locales/*.json) parity & placeholder auditor — catches missing keys, orphan keys, empty translations, mismatched {{vars}} & TODO placeholders in CI.",
+  "type": "module",
+  "license": "MIT",
+  "author": "farryq",
+  "repository": { "type": "git", "url": "git+https://github.com/farryq/i18nlint.git" },
+  "homepage": "https://github.com/farryq/i18nlint#readme",
+  "bugs": { "url": "https://github.com/farryq/i18nlint/issues" },
+  "keywords": ["i18n", "l10n", "localization", "translations", "json", "sarif", "linter", "cli"],
+  "bin": { "i18nlint": "dist/cli.js" },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist", "README.md", "LICENSE"],
+  "engines": { "node": ">=18.0.0" },
+  "scripts": { "build": "tsup", "typecheck": "tsc --noEmit", "test": "vitest run" },
+  "devDependencies": { "@types/node": "^22.10.2", "tsup": "^8.3.5", "typescript": "^5.7.2", "vitest": "^3.0.4" }
+}
