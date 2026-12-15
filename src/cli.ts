@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { auditPath, buildDemoReport } from "./auditor.js";
+import { auditPath, buildDemoReport, syncLocaleFiles } from "./auditor.js";
 import { applyInlineSuppressions, filterFindings, getStagedFiles, loadBaseline, loadToolConfig, saveBaseline } from "./baseline.js";
 import { renderMarkdown, renderSarif, renderTerminal } from "./reporter.js";
 
@@ -12,12 +12,13 @@ function argValue(args: string[], flag: string): string | undefined {
 function main(): void {
   const args = process.argv.slice(2);
   if (args.includes("-h") || args.includes("--help")) {
-    console.log(`i18nlint v0.2.0 — Zero-dependency static security auditor
+    console.log(`i18nlint v0.3.0 — Zero-dependency i18n locale auditor & key sync CLI
 
 Usage:
-  i18nlint [path] [--json | --sarif | --markdown]
+  i18nlint [path] [--base en.json] [--json | --sarif | --markdown]
                [--save-baseline <file>] [--baseline <file>]
                [--staged] [--quiet] [--ignore-rules R1,R2] [--output <file>] [--fail-on critical|high|medium|low]
+  i18nlint [path] --sync [--base en.json] [--dry-run]
   i18nlint --demo`);
     return;
   }
@@ -30,7 +31,21 @@ Usage:
   const isQuiet = args.includes("--quiet");
   const saveBaselinePath = argValue(args, "--save-baseline");
   const outputPath = argValue(args, "--output");
-  const target = args.find((a, i) => !a.startsWith("-") && !["--save-baseline", "--baseline", "--ignore-rules", "--output", "--fail-on", "--expr", "--pattern", "--token"].includes(args[i - 1] ?? "")) ?? ".";
+  const baseLocale = argValue(args, "--base") ?? "en.json";
+  const target = args.find((a, i) => !a.startsWith("-") && !["--save-baseline", "--baseline", "--ignore-rules", "--output", "--fail-on", "--base", "--expr", "--pattern", "--token"].includes(args[i - 1] ?? "")) ?? ".";
+
+  if (args.includes("--sync")) {
+    const dryRun = args.includes("--dry-run");
+    const res = syncLocaleFiles(target, { baseLocale, dryRun });
+    if (res.updatedFiles.length === 0) {
+      console.log(`All locale files are already in sync with ${res.baseFile || baseLocale}.`);
+    } else {
+      for (const u of res.updatedFiles) {
+        console.log(`${dryRun ? "[dry-run] " : ""}Synced ${u.addedKeys.length} missing key(s) into ${u.file}: ${u.addedKeys.join(", ")}`);
+      }
+    }
+    return;
+  }
 
   const config = isDemo ? {} : loadToolConfig(process.cwd());
   const baselinePath = argValue(args, "--baseline") ?? config.baseline;
@@ -40,7 +55,7 @@ Usage:
   ];
   const failOn = argValue(args, "--fail-on") ?? config.failOn;
 
-  const report = isDemo ? buildDemoReport() : auditPath(target);
+  const report = isDemo ? buildDemoReport() : auditPath(target, baseLocale);
 
   if (isStaged && !isDemo) {
     const staged = getStagedFiles(process.cwd());

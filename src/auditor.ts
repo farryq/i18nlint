@@ -22,17 +22,28 @@ function flattenJson(obj: Record<string, unknown>, prefix = ""): Record<string, 
 
 function extractPlaceholders(s: string): string[] {
   const set = new Set<string>();
-  const re = /\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}|\{([A-Za-z0-9_.-]+)\}/g;
+  const re = /\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}|\{([A-Za-z0-9_.-]+)\}|%(?:\d+\$)?([sdif@])/g;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(s)) !== null) set.add(m[1] ?? m[2]);
+  while ((m = re.exec(s)) !== null) {
+    if (m[1]) set.add(m[1]);
+    else if (m[2]) set.add(m[2]);
+    else if (m[3]) set.add(`%${m[3]}`);
+  }
   return Array.from(set).sort();
+}
+
+function resolveBaseLocaleKey(names: string[], baseLocale: string): string {
+  if (names.includes(baseLocale)) return baseLocale;
+  const normalized = baseLocale.endsWith(".json") ? baseLocale : `${baseLocale}.json`;
+  const byExactBase = names.find((n) => path.basename(n).toLowerCase() === normalized.toLowerCase());
+  return byExactBase ?? names[0];
 }
 
 export function auditLocales(locales: Record<string, Record<string, unknown>>, baseLocale = "en.json"): Finding[] {
   const findings: Finding[] = [];
   const names = Object.keys(locales).sort();
   if (names.length === 0) return findings;
-  const baseKey = names.includes(baseLocale) ? baseLocale : names[0];
+  const baseKey = resolveBaseLocaleKey(names, baseLocale);
   const baseFlat = flattenJson(locales[baseKey]);
 
   for (const name of names) {
@@ -81,7 +92,7 @@ export function buildReport(findings: Finding[], scannedFiles: number): AuditRep
   return { scannedFiles, totalFindings: findings.length, bySeverity, findings };
 }
 
-export function auditPath(targetPath: string): AuditReport {
+export function auditPath(targetPath: string, baseLocale = "en.json"): AuditReport {
   const abs = path.resolve(targetPath);
   const stat = fs.statSync(abs);
   const files: string[] = [];
@@ -103,11 +114,78 @@ export function auditPath(targetPath: string): AuditReport {
     try {
       const parsed = JSON.parse(fs.readFileSync(fp, "utf8")) as Record<string, unknown>;
       if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        locales[path.relative(baseDir, fp) || path.basename(fp)] = parsed;
+        locales[path.relative(baseDir, fp).replace(/\\/g, "/") || path.basename(fp)] = parsed;
       }
     } catch { /* ignore invalid json */ }
   }
-  return buildReport(auditLocales(locales), Object.keys(locales).length);
+  return buildReport(auditLocales(locales, baseLocale), Object.keys(locales).length);
+}
+
+function setNestedKey(target: Record<string, unknown>, dottedKey: string, value: string): void {
+  const parts = dottedKey.split(".");
+  let cur: Record<string, unknown> = target;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const seg = parts[i];
+    if (!cur[seg] || typeof cur[seg] !== "object" || Array.isArray(cur[seg])) {
+      cur[seg] = {};
+    }
+    cur = cur[seg] as Record<string, unknown>;
+  }
+  cur[parts[parts.length - 1]] = value;
+}
+
+export interface SyncResult {
+  baseFile: string;
+  updatedFiles: Array<{ file: string; addedKeys: string[] }>;
+}
+
+export function syncLocaleFiles(
+  targetDir: string,
+  options: { baseLocale?: string; prefix?: string; dryRun?: boolean } = {}
+): SyncResult {
+  const abs = path.resolve(targetDir);
+  const baseLocale = options.baseLocale ?? "en.json";
+  const prefix = options.prefix ?? "[TODO] ";
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (SKIP_DIRS.has(e.name)) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) walk(full);
+      else if (e.isFile() && /^(?:[a-z]{2}(?:-[A-Z]{2})?)\.json$/.test(e.name)) files.push(full);
+    }
+  };
+  walk(abs);
+  files.sort();
+  if (files.length === 0) return { baseFile: "", updatedFiles: [] };
+
+  const rels = files.map((f) => path.relative(abs, f).replace(/\\/g, "/"));
+  const baseRel = resolveBaseLocaleKey(rels, baseLocale);
+  const baseAbs = path.join(abs, baseRel);
+  const baseObj = JSON.parse(fs.readFileSync(baseAbs, "utf8")) as Record<string, unknown>;
+  const baseFlat = flattenJson(baseObj);
+
+  const updatedFiles: Array<{ file: string; addedKeys: string[] }> = [];
+  for (const rel of rels) {
+    if (rel === baseRel) continue;
+    const fp = path.join(abs, rel);
+    const obj = JSON.parse(fs.readFileSync(fp, "utf8")) as Record<string, unknown>;
+    const flat = flattenJson(obj);
+    const addedKeys: string[] = [];
+    for (const [k, baseVal] of Object.entries(baseFlat)) {
+      if (!(k in flat)) {
+        setNestedKey(obj, k, `${prefix}${baseVal}`);
+        addedKeys.push(k);
+      }
+    }
+    if (addedKeys.length > 0) {
+      if (!options.dryRun) {
+        fs.writeFileSync(fp, JSON.stringify(obj, null, 2) + "\n", "utf8");
+      }
+      updatedFiles.push({ file: rel, addedKeys });
+    }
+  }
+  return { baseFile: baseRel, updatedFiles };
 }
 
 export function buildDemoReport(): AuditReport {
